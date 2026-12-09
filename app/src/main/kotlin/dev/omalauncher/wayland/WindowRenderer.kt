@@ -1,5 +1,6 @@
 package dev.omalauncher.wayland
 
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.Choreographer
@@ -36,10 +37,15 @@ internal fun fitScale(
     viewH: Int,
 ): Float = if (w <= 0 || h <= 0 || viewW <= 0 || viewH <= 0) 1f else minOf(1f, viewW.toFloat() / w, viewH.toFloat() / h)
 
+internal fun frameInterval(maxFrameRate: Double): Long = (1_000_000_000.0 / maxFrameRate * 3 / 4).toLong()
+
+internal const val DEFAULT_FRAME_RATE = 60.0
+
 class WindowRenderer(
     private val server: WaylandServer,
     private val window: XdgToplevel,
     private val translucent: Boolean = false,
+    private val maxFrameRate: () -> Double,
 ) {
     private var lastFrame = 0L
 
@@ -86,6 +92,10 @@ class WindowRenderer(
         lock.withLock {
             if (native != 0L) Native.windowRelease(native)
             native = Native.windowCreate(surface, w, h, translucent)
+            val rate = maxFrameRate()
+            if (rate > DEFAULT_FRAME_RATE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                surface.setFrameRate(rate.toFloat(), android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            }
             width = w
             height = h
             buffers = BufferDamage()
@@ -116,7 +126,7 @@ class WindowRenderer(
     }
 
     private fun frame(nanos: Long) {
-        if (nanos - lastFrame < MIN_INTERVAL) {
+        if (nanos - lastFrame < frameInterval(maxFrameRate())) {
             choreographer?.postFrameCallback(callback)
             return
         }
@@ -244,9 +254,4 @@ class WindowRenderer(
     }
 
     val hasPopups get() = scene.any { it.inPopup }
-
-    private companion object {
-        /** Linux apps draw in software under proot: following a 120 Hz screen took twice the CPU and battery. */
-        const val MIN_INTERVAL = 1_000_000_000L / 60 * 3 / 4
-    }
 }

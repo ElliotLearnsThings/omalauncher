@@ -46,6 +46,7 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.TerminalFont
 import dev.omalauncher.linux.shellQuote
+import dev.omalauncher.theme.Style
 import dev.omalauncher.wayland.WindowRenderer
 import dev.omalauncher.wayland.XdgToplevel
 import dev.omalauncher.widgets.runtime.WidgetInstance
@@ -53,6 +54,7 @@ import java.util.Collections
 import java.util.WeakHashMap
 import dev.omalauncher.ui.EmbeddedBrowser
 import dev.omalauncher.ui.KeyboardSink
+import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.TextSize
@@ -462,7 +464,7 @@ private class EmbeddedWindowView(
     private fun bind() {
         val w = window ?: return
         if (renderer != null || !isAttachedToWindow) return
-        val r = WindowRenderer(tiles.server, w, translucent = true).also { it.background = android.graphics.Color.TRANSPARENT }
+        val r = WindowRenderer(tiles.server, w, translucent = true) { LauncherStyle.style[Style.WINDOW_FRAME_RATE] }.also { it.background = android.graphics.Color.TRANSPARENT }
         renderer = r
         showing.getOrPut(w) { ArrayList() } += r
         w.renderer = r

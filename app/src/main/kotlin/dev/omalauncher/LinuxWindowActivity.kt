@@ -363,7 +363,7 @@ private class WindowSurfaceView(
     private val window: XdgToplevel,
 ) : SurfaceView(context),
     SurfaceHolder.Callback {
-    private val renderer = WindowRenderer(runtime.server, window)
+    private val renderer = WindowRenderer(runtime.server, window) { LauncherStyle.style[Style.WINDOW_FRAME_RATE] }
 
     var background by renderer::background
 
