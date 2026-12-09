@@ -98,7 +98,7 @@ class Surface(
 ) : Resource(client, id, version) {
     override val iface = "wl_surface"
 
-    private var pendingBuffer: ShmBuffer? = null
+    private var pendingBuffer: MappedBuffer? = null
     private var pendingAttach = false
     private var pendingScale = 1
     private var pendingInput: List<IntArray>? = null
@@ -152,7 +152,7 @@ class Surface(
         when (opcode) {
             0 -> destroy()
             1 -> { // attach
-                pendingBuffer = client.get<ShmBuffer>(args.obj())
+                pendingBuffer = client.get<MappedBuffer>(args.obj())
                 pendingAttach = true
             }
             2 -> pendingDamage += intArrayOf(args.int(), args.int(), args.int(), args.int())
@@ -205,7 +205,7 @@ class Surface(
     }
 
     private fun upload(
-        buffer: ShmBuffer,
+        buffer: MappedBuffer,
         full: Boolean,
     ) {
         val opaque = buffer.format == 1
@@ -213,7 +213,7 @@ class Surface(
         val fresh = current == null || current.width != buffer.width || current.height != buffer.height || current.opaque != opaque
         val target = if (fresh) PixelStore(buffer.width, buffer.height, opaque) else current!!
         val rects = if (fresh || full) listOf(intArrayOf(0, 0, buffer.width, buffer.height)) else damageRects(buffer)
-        buffer.pool.ref()
+        buffer.memory.ref()
         client.defer {
             if (rects.isNotEmpty()) {
                 val flat = IntArray(rects.size * 4)
@@ -224,7 +224,7 @@ class Surface(
                     }
                 }
             }
-            buffer.pool.unref()
+            buffer.memory.unref()
             buffer.release()
             if (fresh) {
                 if (!destroyed && bufferWidth == target.width && bufferHeight == target.height) replaceStore(target) else target.free()
@@ -233,7 +233,7 @@ class Surface(
         }
     }
 
-    private fun damageRects(buffer: ShmBuffer): List<IntArray> {
+    private fun damageRects(buffer: MappedBuffer): List<IntArray> {
         val s = bufferScale
         // Clients damage "everything" with INT32_MAX sizes.
         val all =
@@ -320,12 +320,29 @@ class ShmResource(
     }
 }
 
+interface BufferMemory {
+    fun ref()
+
+    fun unref()
+
+    fun copy(
+        offset: Int,
+        stride: Int,
+        height: Int,
+        format: Int,
+        store: PixelStore,
+        flat: IntArray,
+        count: Int,
+    ): Boolean
+}
+
 class ShmPool(
     client: Client,
     id: Int,
     private val fd: Int,
     size: Int,
-) : Resource(client, id, 1) {
+) : Resource(client, id, 1),
+    BufferMemory {
     override val iface = "wl_shm_pool"
 
     @Volatile
@@ -355,7 +372,7 @@ class ShmPool(
                     return client.postError(id, ShmResource.INVALID_STRIDE, "invalid buffer ${width}x$height stride $stride offset $offset")
                 }
                 ref()
-                client.register(ShmBuffer(client, newId, this, offset, width, height, stride, format))
+                client.register(MappedBuffer(client, newId, this, offset, width, height, stride, format))
             }
             1 -> destroy()
             2 -> {
@@ -373,11 +390,26 @@ class ShmPool(
 
     override fun onDestroy() = unref()
 
-    fun ref() {
+    override fun copy(
+        offset: Int,
+        stride: Int,
+        height: Int,
+        format: Int,
+        store: PixelStore,
+        flat: IntArray,
+        count: Int,
+    ): Boolean =
+        synchronized(this) {
+            // A buggy client can resize a pool smaller than a buffer.
+            if (ptr == 0L || offset + stride.toLong() * height > size) return false
+            Native.storeCopy(ptr, offset, stride, format, store.ptr, flat, count) == 0
+        }
+
+    override fun ref() {
         refs.incrementAndGet()
     }
 
-    fun unref() {
+    override fun unref() {
         if (refs.decrementAndGet() == 0) {
             synchronized(this) {
                 Native.munmap(ptr, size)
@@ -388,10 +420,10 @@ class ShmPool(
     }
 }
 
-class ShmBuffer(
+class MappedBuffer(
     client: Client,
     id: Int,
-    val pool: ShmPool,
+    val memory: BufferMemory,
     private val offset: Int,
     val width: Int,
     val height: Int,
@@ -411,18 +443,13 @@ class ShmBuffer(
         store: PixelStore,
         flat: IntArray,
         count: Int,
-    ): Boolean =
-        synchronized(pool) {
-            // A buggy client can resize a pool smaller than a buffer.
-            if (pool.ptr == 0L || offset + stride.toLong() * height > pool.size) return false
-            Native.storeCopy(pool.ptr, offset, stride, format, store.ptr, flat, count) == 0
-        }
+    ): Boolean = memory.copy(offset, stride, height, format, store, flat, count)
 
     fun release() {
         if (client.alive) send(event(0))
     }
 
-    override fun onDestroy() = pool.unref()
+    override fun onDestroy() = memory.unref()
 }
 
 class SubcompositorResource(

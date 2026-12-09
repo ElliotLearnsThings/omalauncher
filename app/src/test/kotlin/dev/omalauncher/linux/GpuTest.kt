@@ -97,6 +97,8 @@ class GpuTest {
 
     @Test fun turnipScriptPinsTheKgslPackageAndTheExtractedLibrary() {
         val driver = GpuDrivers.of(GpuKind.TURNIP)
+        assertFalse(driver.env.any { it.startsWith("MESA_VK_WSI_DEBUG=") })
+        assertTrue(driver.env.any { it == "GALLIUM_DRIVER=zink" })
         val script = GpuDrivers.installScript(driver)
         assertTrue(script.contains("turnip-26.3.0-devel-20260824/vulkan-freedreno-1-26.3.0-1-aarch64.pkg.tar.xz"))
         assertTrue(script.contains("9824514d7180402d936f83f4ad422f338b7df31ff2804eab8a0badb13ee44a77  /tmp/omalauncher-gpu.pkg.tar.xz"))

@@ -32,7 +32,7 @@ a module folder; the OWL language is under
   `widgets/runtime/MediaListener`). Their class names are public (the home-screen
   choice, pinned shortcuts, `am start`), so they stay where they are
 - `app/src/main/cpp/wlbridge.c`: JNI for unix sockets with fd passing, shm
-  mapping, per-surface pixel stores, and compositing them into a window's
+  and dmabuf mapping, per-surface pixel stores, and compositing them into a window's
   `ANativeWindow`
 - `app/src/main/cpp/scene3d.c`: a 3D scene's work per triangle, a port of the
   Kotlin in owl's `Space3d.kt` that gives the same numbers (`SceneNativeTest`);
@@ -52,7 +52,7 @@ a module folder; the OWL language is under
 - `app/src/main/cpp/aap.c`: the classic L2CAP socket `android.airpods` talks AAP on
 - `terminal/`: the built-in terminal's session, pty and screen (`TerminalSession`, `PtyNative`,
   `Vt`) and its keys; `ui/terminal/` draws it (`NativeTerminalView`, the glyph atlas, box drawing)
-- `wayland/`: the Wayland server in Kotlin (wl_compositor, wl_shm,
+- `wayland/`: the Wayland server in Kotlin (wl_compositor, wl_shm, linux-dmabuf,
   wl_subcompositor, wl_seat, wl_output, wl_data_device_manager, xdg_wm_base, xdg-decoration,
   KDE server decoration, and
   text-input-v3 for where a client's text cursor is) and
@@ -85,7 +85,7 @@ a module folder; the OWL language is under
 
 ## Rendering
 
-A client's commit copies only the damaged rectangles of its shm buffer into
+A client's commit copies only the damaged rectangles of its buffer into
 the surface's pixel store, outside the server lock, and hands the buffer back
 right away. Each window's `WindowRenderer` runs on its own thread: at vsync it
 snapshots the surface tree, redraws only the dirty region of the SurfaceView
@@ -131,12 +131,15 @@ fails deletes its temp files on the way out. Turning one on also installs
 Mesa and the Vulkan loader with pacman. OpenGL is zink. On both Adreno and Mali the guest
 uses a patched Mesa 26.2.4 (`scripts/mesa/0001-egl-wayland-keep-zink-on-shm.patch`, and
 `0002-zink-acquire-swapchain-resolve-before-use.patch` for zink acquiring a swapchain image it hasn't):
-the compositor only offers `wl_shm`, stock Mesa clears zink after the Wayland
-DRM path fails, and the shm buffer stays black while frames still count.
+the compositor has no wl_drm and no DRM device, stock Mesa clears zink after the Wayland
+DRM path fails, and the buffer stays black while frames still count.
 `MESA_LOADER_DRIVER_OVERRIDE=zink` keeps zink set so kopper presents through
 Vulkan WSI. The patched libraries live under `/usr/local/omalauncher-mesa`,
-off the default linker path. Frames still arrive as wl_shm buffers
-(`MESA_VK_WSI_DEBUG=sw`), so the compositor is the same either way.
+off the default linker path. On Adreno, Turnip presents linear dmabufs through
+`zwp_linux_dmabuf_v1` (version 3, single-plane ARGB/XRGB8888, the linear modifier
+only): the GPU draws straight into memory the compositor maps and copies from like an
+shm pool, bracketed by `DMA_BUF_IOCTL_SYNC`. On Mali, frames still arrive as wl_shm
+buffers (`MESA_VK_WSI_DEBUG=sw`), which Mesa reads back from the GPU each frame.
 
 `linux/Gpu.kt` only switches guest apps to the GPU (`Proot.graphicsEnv`)
 after a check passes (vulkaninfo finds PanVK or Turnip, eglinfo gets zink),

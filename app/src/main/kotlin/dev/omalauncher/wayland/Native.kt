@@ -28,6 +28,8 @@ object Native {
 
     @JvmStatic external fun munmap(ptr: Long, size: Int)
 
+    @JvmStatic external fun dmabufSync(fd: Int, end: Boolean): Int
+
     @JvmStatic private external fun installSigbusGuard()
 
     @JvmStatic external fun storeAlloc(width: Int, height: Int): Long

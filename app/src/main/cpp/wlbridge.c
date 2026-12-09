@@ -9,6 +9,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <linux/dma-buf.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -133,6 +135,14 @@ JNIEXPORT jlong JNICALL FN(mmap)(JNIEnv *env, jclass cls, jint fd, jint size) {
 
 JNIEXPORT void JNICALL FN(munmap)(JNIEnv *env, jclass cls, jlong ptr, jint size) {
     if (ptr) munmap((void *) (intptr_t) ptr, (size_t) size);
+}
+
+JNIEXPORT jint JNICALL FN(dmabufSync)(JNIEnv *env, jclass cls, jint fd, jboolean end) {
+    struct dma_buf_sync sync = {.flags = DMA_BUF_SYNC_READ | (end ? DMA_BUF_SYNC_END : DMA_BUF_SYNC_START)};
+    while (ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync) < 0) {
+        if (errno != EINTR && errno != EAGAIN) return -errno;
+    }
+    return 0;
 }
 
 // A client may shrink its pool file under us: reads catch SIGBUS.

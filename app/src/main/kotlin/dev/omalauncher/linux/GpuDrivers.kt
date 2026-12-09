@@ -34,6 +34,7 @@ internal data class GpuDriver(
     /** Under /usr/local, which pacman does not own. The loader still finds it while the file exists. */
     val icdPath: String,
     val apiVersion: String,
+    val wsiDmabuf: Boolean = false,
     /**
      * How OpenGL finds this GPU: zink, through the patched libEGL under
      * /usr/local/omalauncher-mesa. Stock Mesa clears Zink when Wayland DRM
@@ -52,8 +53,7 @@ internal data class GpuDriver(
         listOf(
             "VK_ICD_FILENAMES=$icdPath",
             "VK_DRIVER_FILES=$icdPath",
-            "MESA_VK_WSI_DEBUG=sw",
-        ) + openGlEnv
+        ) + (if (wsiDmabuf) emptyList() else listOf("MESA_VK_WSI_DEBUG=sw")) + openGlEnv
 
     val librarySha256: String
         get() = when (val payload = payload) {
@@ -171,6 +171,7 @@ internal object GpuDrivers {
         driverPath = "/usr/local/lib64/libvulkan_freedreno.so",
         icdPath = "/usr/local/share/vulkan/icd.d/freedreno_icd.aarch64.json",
         apiVersion = "1.4.359",
+        wsiDmabuf = true,
     )
 
     fun of(kind: GpuKind): GpuDriver = when (kind) {
