@@ -53,6 +53,27 @@ internal fun regionContains(
     return inside
 }
 
+internal fun regionCovers(
+    ops: List<IntArray>,
+    w: Int,
+    h: Int,
+): Boolean {
+    if (w <= 0 || h <= 0) return false
+    var covered = false
+    for (op in ops) {
+        val x = op[1].toLong()
+        val y = op[2].toLong()
+        val right = x + op[3]
+        val bottom = y + op[4]
+        if (op[0] == 1) {
+            if (x <= 0 && y <= 0 && right >= w && bottom >= h) covered = true
+        } else if (op[3] > 0 && op[4] > 0 && x < w && y < h && right > 0 && bottom > 0) {
+            covered = false
+        }
+    }
+    return covered
+}
+
 interface SurfaceRole {
     fun onCommit()
 }
@@ -61,9 +82,15 @@ class PixelStore(
     val width: Int,
     val height: Int,
     val opaque: Boolean,
+    val direct: Boolean = false,
 ) {
-    var ptr = Native.storeAlloc(width, height)
+    var ptr = if (direct) 0L else Native.storeAlloc(width, height)
         private set
+
+    var source: MappedBuffer? = null
+        private set
+
+    fun swapSource(next: MappedBuffer?): MappedBuffer? = source.also { source = next }
 
     private var damage: IntArray? = null
 
@@ -84,11 +111,38 @@ class PixelStore(
 
     fun takeDamage(): IntArray? = damage.also { damage = null }
 
-    @Synchronized
     fun free() {
-        Native.storeFree(ptr)
-        ptr = 0
+        val held =
+            synchronized(this) {
+                Native.storeFree(ptr)
+                ptr = 0
+                swapSource(null)
+            }
+        held?.let(::giveBack)
     }
+
+    fun blit(
+        window: Long,
+        x: Int,
+        y: Int,
+        w: Int,
+        h: Int,
+        opaque: Boolean,
+    ) {
+        val src = source
+        when {
+            src != null -> src.blitTo(window, x, y, w, h, opaque || this.opaque)
+            ptr != 0L -> Native.windowBlit(window, ptr, x, y, w, h, opaque || this.opaque)
+        }
+    }
+
+    val drawable get() = ptr != 0L || source != null
+}
+
+internal fun giveBack(buffer: MappedBuffer) {
+    buffer.memory.endRead()
+    buffer.memory.unref()
+    buffer.release()
 }
 
 class Surface(
@@ -106,6 +160,14 @@ class Surface(
 
     @Volatile
     private var inputRegion: List<IntArray>? = null
+
+    private var pendingOpaque: List<IntArray>? = null
+    private var pendingOpaqueSet = false
+
+    @Volatile
+    private var opaqueRegion: List<IntArray>? = null
+
+    val opaque get() = opaqueRegion?.let { regionCovers(it, width, height) } == true
 
     private val pendingDamage = ArrayList<IntArray>()
     private val pendingBufferDamage = ArrayList<IntArray>()
@@ -157,7 +219,10 @@ class Surface(
             }
             2 -> pendingDamage += intArrayOf(args.int(), args.int(), args.int(), args.int())
             3 -> pendingFrames += args.newId()
-            4 -> Unit // set_opaque_region
+            4 -> {
+                pendingOpaque = args.obj().takeIf { it != 0 }?.let { client.get<Region>(it)?.ops ?: emptyList() }
+                pendingOpaqueSet = true
+            }
             5 -> { // set_input_region; the region as it is now, not as it changes later
                 pendingInput = args.obj().takeIf { it != 0 }?.let { client.get<Region>(it)?.ops ?: emptyList() }
                 pendingInputSet = true
@@ -175,6 +240,10 @@ class Surface(
         if (pendingInputSet) {
             pendingInputSet = false
             inputRegion = pendingInput
+        }
+        if (pendingOpaqueSet) {
+            pendingOpaqueSet = false
+            opaqueRegion = pendingOpaque
         }
         if (pendingAttach) {
             pendingAttach = false
@@ -208,6 +277,7 @@ class Surface(
         buffer: MappedBuffer,
         full: Boolean,
     ) {
+        if (buffer.memory.direct) return hold(buffer, full)
         val opaque = buffer.format == 1
         val current = store
         val fresh = current == null || current.width != buffer.width || current.height != buffer.height || current.opaque != opaque
@@ -231,6 +301,27 @@ class Surface(
             }
             client.server.contentChanged(this)
         }
+    }
+
+    private fun hold(
+        buffer: MappedBuffer,
+        full: Boolean,
+    ) {
+        val opaque = buffer.format == 1
+        val current = store
+        val fresh = current == null || !current.direct || current.width != buffer.width || current.height != buffer.height || current.opaque != opaque
+        val target = if (fresh) PixelStore(buffer.width, buffer.height, opaque, direct = true) else current!!
+        val rects = if (fresh || full) listOf(intArrayOf(0, 0, buffer.width, buffer.height)) else damageRects(buffer)
+        buffer.memory.ref()
+        if (target.source !== buffer) buffer.memory.beginRead()
+        val old =
+            synchronized(target) {
+                for (r in rects) target.addDamage(r[0], r[1], r[2], r[3])
+                target.swapSource(buffer)
+            }
+        if (old === buffer) buffer.memory.unref() else old?.let(::giveBack)
+        if (fresh) replaceStore(target)
+        client.server.contentChanged(this)
     }
 
     private fun damageRects(buffer: MappedBuffer): List<IntArray> {
@@ -324,6 +415,26 @@ interface BufferMemory {
     fun ref()
 
     fun unref()
+
+    val direct: Boolean get() = false
+
+    fun beginRead() = Unit
+
+    fun endRead() = Unit
+
+    fun blit(
+        window: Long,
+        offset: Int,
+        stride: Int,
+        width: Int,
+        height: Int,
+        format: Int,
+        x: Int,
+        y: Int,
+        w: Int,
+        h: Int,
+        opaque: Boolean,
+    ) = Unit
 
     fun copy(
         offset: Int,
@@ -445,8 +556,17 @@ class MappedBuffer(
         count: Int,
     ): Boolean = memory.copy(offset, stride, height, format, store, flat, count)
 
+    fun blitTo(
+        window: Long,
+        x: Int,
+        y: Int,
+        w: Int,
+        h: Int,
+        opaque: Boolean,
+    ) = memory.blit(window, offset, stride, width, height, format, x, y, w, h, opaque)
+
     fun release() {
-        if (client.alive) send(event(0))
+        if (client.alive && client.objects[id] === this) send(event(0))
     }
 
     override fun onDestroy() = memory.unref()

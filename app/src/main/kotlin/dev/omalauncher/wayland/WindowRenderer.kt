@@ -132,16 +132,16 @@ class WindowRenderer(
         }
         lastFrame = nanos
         frameRequested.set(false)
+        synchronized(server) {
+            val time = (nanos / 1_000_000).toInt()
+            for (l in scene) l.surface.flushFrames(time)
+        }
         lock.withLock {
             if (native == 0L) return
             val layers = synchronized(server) { buildScene() }
             redrawAll = collectDirty(layers) && !draw(layers)
             drawn = layers
             scene = layers
-        }
-        synchronized(server) {
-            val time = (nanos / 1_000_000).toInt()
-            for (l in scene) l.surface.flushFrames(time)
         }
     }
 
@@ -177,16 +177,26 @@ class WindowRenderer(
         val buffer = Native.windowBegin(native)
         if (buffer == 0L) return false
         buffers.repaint(buffer, Native.windowCanary(native), dirty, width, height)
-        Native.windowClear(native, dirty, background)
-        for (layer in layers) {
+        val first = layers.indexOfLast { covers(it) }
+        Native.windowClear(native, dirty, background, fill = first < 0)
+        for ((i, layer) in layers.withIndex()) {
+            if (i < first) continue
             val store = layer.store ?: continue
             synchronized(store) {
-                if (store.ptr != 0L) Native.windowBlit(native, store.ptr, layer.x, layer.y, layer.width, layer.height, store.opaque)
+                store.blit(native, layer.x, layer.y, layer.width, layer.height, layer.surface.opaque)
             }
         }
         buffers.drawn(buffer, Native.windowCanary(native))
         Native.windowEnd(native)
         return true
+    }
+
+    private fun covers(layer: Layer): Boolean {
+        val store = layer.store ?: return false
+        if (layer.width != store.width || layer.height != store.height) return false
+        if (layer.x > dirty[0] || layer.y > dirty[1] || layer.x + layer.width < dirty[2] || layer.y + layer.height < dirty[3]) return false
+        if (layer.surface.opaque) return synchronized(store) { store.drawable }
+        return synchronized(store) { store.drawable && (store.opaque || (store.ptr != 0L && Native.storeOpaque(store.ptr))) }
     }
 
     private fun buildScene(): List<Layer> {

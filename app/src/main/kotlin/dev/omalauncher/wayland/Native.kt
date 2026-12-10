@@ -36,6 +36,10 @@ object Native {
 
     @JvmStatic external fun storeFree(ptr: Long)
 
+    @JvmStatic external fun storeOpaque(store: Long): Boolean
+
+    @JvmStatic external fun windowBlitBuffer(window: Long, mem: Long, stride: Int, width: Int, height: Int, format: Int, x: Int, y: Int, w: Int, h: Int, opaque: Boolean)
+
     @JvmStatic external fun storeCopy(shm: Long, offset: Int, stride: Int, format: Int, store: Long, rects: IntArray, count: Int): Int
 
     @JvmStatic external fun windowCreate(surface: Surface, width: Int, height: Int, translucent: Boolean): Long
@@ -46,7 +50,7 @@ object Native {
 
     @JvmStatic external fun windowCanary(window: Long): Long
 
-    @JvmStatic external fun windowClear(window: Long, rect: IntArray, background: Int)
+    @JvmStatic external fun windowClear(window: Long, rect: IntArray, background: Int, fill: Boolean)
 
     @JvmStatic external fun windowBlit(window: Long, store: Long, x: Int, y: Int, width: Int, height: Int, opaque: Boolean)
 

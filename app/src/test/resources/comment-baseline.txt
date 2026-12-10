@@ -147,7 +147,7 @@
 5 app/src/main/kotlin/dev/omalauncher/wayland/BufferDamage.kt
 11 app/src/main/kotlin/dev/omalauncher/wayland/Client.kt
 3 app/src/main/kotlin/dev/omalauncher/wayland/Clipboard.kt
-14 app/src/main/kotlin/dev/omalauncher/wayland/Compositor.kt
+13 app/src/main/kotlin/dev/omalauncher/wayland/Compositor.kt
 3 app/src/main/kotlin/dev/omalauncher/wayland/Input.kt
 3 app/src/main/kotlin/dev/omalauncher/wayland/Keymap.kt
 1 app/src/main/kotlin/dev/omalauncher/wayland/Native.kt

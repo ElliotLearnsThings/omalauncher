@@ -191,6 +191,35 @@ class DmabufMemory(
 
     private val refs = AtomicInteger(1)
 
+    override val direct get() = true
+
+    override fun beginRead() {
+        synchronized(this) { if (ptr != 0L) Native.dmabufSync(fd, end = false) }
+    }
+
+    override fun endRead() {
+        synchronized(this) { if (ptr != 0L) Native.dmabufSync(fd, end = true) }
+    }
+
+    override fun blit(
+        window: Long,
+        offset: Int,
+        stride: Int,
+        width: Int,
+        height: Int,
+        format: Int,
+        x: Int,
+        y: Int,
+        w: Int,
+        h: Int,
+        opaque: Boolean,
+    ) {
+        synchronized(this) {
+            if (ptr == 0L || offset + stride.toLong() * height > size) return
+            Native.windowBlitBuffer(window, ptr + offset, stride, width, height, format, x, y, w, h, opaque)
+        }
+    }
+
     override fun copy(
         offset: Int,
         stride: Int,

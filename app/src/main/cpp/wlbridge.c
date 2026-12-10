@@ -12,6 +12,9 @@
 #include <linux/dma-buf.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -292,13 +295,14 @@ JNIEXPORT jlong JNICALL FN(windowCanary)(JNIEnv *env, jclass cls, jlong ptr) {
 
 // Blits are clipped to rect (left, top, right, bottom). background is 0xAARRGGBB, whose alpha only a translucent
 // window keeps.
-JNIEXPORT void JNICALL FN(windowClear)(JNIEnv *env, jclass cls, jlong ptr, jintArray jrect, jint background) {
+JNIEXPORT void JNICALL FN(windowClear)(JNIEnv *env, jclass cls, jlong ptr, jintArray jrect, jint background, jboolean fillIt) {
     Window *win = (Window *) (intptr_t) ptr;
     if (!win->locked) return;
     jint d[4];
     (*env)->GetIntArrayRegion(env, jrect, 0, 4, d);
     ARect r = {.left = max_i(d[0], 0), .top = max_i(d[1], 0), .right = min_i(d[2], win->buf.width), .bottom = min_i(d[3], win->buf.height)};
     win->dirty = r;
+    if (!fillIt) return;
 
     uint32_t bg = (uint32_t) background;
     uint32_t fill = 0xff000000u | ((bg & 0xffu) << 16) | (bg & 0xff00u) | ((bg >> 16) & 0xffu);
@@ -315,38 +319,76 @@ JNIEXPORT void JNICALL FN(windowClear)(JNIEnv *env, jclass cls, jlong ptr, jintA
     }
 }
 
-JNIEXPORT void JNICALL FN(windowBlit)(JNIEnv *env, jclass cls, jlong ptr, jlong store, jint dx, jint dy, jint dw, jint dh,
-                                      jboolean opaque) {
-    Window *win = (Window *) (intptr_t) ptr;
+static inline int opaque_run(const uint32_t *src, int n) {
+    int i = 0;
+#if defined(__aarch64__)
+    for (; i + 8 <= n; i += 8) {
+        uint32x4_t both = vandq_u32(vld1q_u32(src + i), vld1q_u32(src + i + 4));
+        if (vminvq_u32(both) < 0xff000000u) break;
+    }
+#endif
+    while (i < n && src[i] >= 0xff000000u) i++;
+    return i;
+}
+
+JNIEXPORT jboolean JNICALL FN(storeOpaque)(JNIEnv *env, jclass cls, jlong store) {
     Store *st = (Store *) (intptr_t) store;
-    if (!win->locked || !st || dw <= 0 || dh <= 0) return;
+    return st && !st->translucent;
+}
+
+static inline uint32_t swizzle_px(uint32_t p, uint32_t alpha) {
+    p |= alpha;
+    return (p & 0xff00ff00u) | ((p & 0xffu) << 16) | ((p >> 16) & 0xffu);
+}
+
+static inline void swizzle_copy(uint32_t *restrict d, const uint32_t *restrict s, int n, uint32_t alpha) {
+    int i = 0;
+#if defined(__aarch64__)
+    static const uint8_t order[16] = {2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15};
+    const uint8x16_t t = vld1q_u8(order);
+    const uint32x4_t a = vdupq_n_u32(alpha);
+    for (; i + 4 <= n; i += 4) {
+        uint8x16_t p = vqtbl1q_u8(vld1q_u8((const uint8_t *) (s + i)), t);
+        vst1q_u32(d + i, vorrq_u32(vreinterpretq_u32_u8(p), a));
+    }
+#endif
+    for (; i < n; i++) d[i] = swizzle_px(s[i], alpha);
+}
+
+static inline void copy_run(uint32_t *restrict d, const uint32_t *restrict s, int n, int swizzle, uint32_t alpha) {
+    if (swizzle) swizzle_copy(d, s, n, alpha);
+    else memcpy(d, s, (size_t) n * 4);
+}
+
+static void blit_pixels(Window *win, const uint32_t *base, int pitch, int sw, int sh, int swizzle, uint32_t alpha,
+                        int dx, int dy, int dw, int dh, int opaque) {
     int x0 = max_i(dx, win->dirty.left), y0 = max_i(dy, win->dirty.top);
     int x1 = min_i(dx + dw, win->dirty.right), y1 = min_i(dy + dh, win->dirty.bottom);
     if (x0 >= x1 || y0 >= y1) return;
-    opaque = opaque || !st->translucent;
+    if (opaque && swizzle) alpha = 0xff000000u;
     uint32_t *px = win->buf.bits;
-    int scaled = dw != st->width || dh != st->height;
-    uint32_t sx = ((uint32_t) st->width << 16) / (uint32_t) dw;
-    uint32_t sy = ((uint32_t) st->height << 16) / (uint32_t) dh;
+    int scaled = dw != sw || dh != sh;
+    uint32_t sx = ((uint32_t) sw << 16) / (uint32_t) dw;
+    uint32_t sy = ((uint32_t) sh << 16) / (uint32_t) dh;
     for (int y = y0; y < y1; y++) {
         int srcY = scaled ? (int) (((uint32_t) (y - dy) * sy) >> 16) : y - dy;
-        const uint32_t *src = st->px + (size_t) srcY * st->width;
+        const uint32_t *src = base + (size_t) srcY * pitch;
         uint32_t *dst = px + (size_t) y * win->buf.stride;
         if (!scaled && opaque) {
-            memcpy(dst + x0, src + (x0 - dx), (size_t) (x1 - x0) * 4);
+            copy_run(dst + x0, src + (x0 - dx), x1 - x0, swizzle, alpha);
             continue;
         }
         for (int x = x0; x < x1;) {
             if (!scaled) {
-                int end = x;
-                while (end < x1 && src[end - dx] >= 0xff000000u) end++;
+                int end = x + opaque_run(src + (x - dx), x1 - x);
                 if (end > x) {
-                    memcpy(dst + x, src + (x - dx), (size_t) (end - x) * 4);
+                    copy_run(dst + x, src + (x - dx), end - x, swizzle, alpha);
                     x = end;
                     continue;
                 }
             }
             uint32_t s = src[scaled ? (int) (((uint32_t) (x - dx) * sx) >> 16) : x - dx];
+            if (swizzle) s = swizzle_px(s, alpha);
             uint32_t a = s >> 24;
             if (opaque || a == 255) {
                 dst[x] = s;
@@ -364,6 +406,24 @@ JNIEXPORT void JNICALL FN(windowBlit)(JNIEnv *env, jclass cls, jlong ptr, jlong 
             x++;
         }
     }
+}
+
+JNIEXPORT void JNICALL FN(windowBlit)(JNIEnv *env, jclass cls, jlong ptr, jlong store, jint dx, jint dy, jint dw, jint dh,
+                                      jboolean opaque) {
+    Window *win = (Window *) (intptr_t) ptr;
+    Store *st = (Store *) (intptr_t) store;
+    if (!win->locked || !st || dw <= 0 || dh <= 0) return;
+    blit_pixels(win, st->px, st->width, st->width, st->height, 0, 0, dx, dy, dw, dh, opaque || !st->translucent);
+}
+
+JNIEXPORT void JNICALL FN(windowBlitBuffer)(JNIEnv *env, jclass cls, jlong ptr, jlong mem, jint stride, jint width,
+                                            jint height, jint format, jint dx, jint dy, jint dw, jint dh,
+                                            jboolean opaque) {
+    Window *win = (Window *) (intptr_t) ptr;
+    if (!win->locked || !mem || dw <= 0 || dh <= 0 || width <= 0 || height <= 0 || (stride & 3) || stride < width * 4) return;
+    uint32_t alpha = format == 1 ? 0xff000000u : 0;
+    blit_pixels(win, (const uint32_t *) (intptr_t) mem, stride / 4, width, height, 1, alpha, dx, dy, dw, dh,
+                opaque || format == 1);
 }
 
 JNIEXPORT void JNICALL FN(windowEnd)(JNIEnv *env, jclass cls, jlong ptr) {

@@ -23,4 +23,20 @@ class RegionTest {
         assertFalse(regionContains(ops, 30f, 30f))
         assertTrue(regionContains(ops, 45f, 45f))
     }
+
+    @Test fun coversNeedsOneAddedRectOverTheWholeSurface() {
+        assertFalse(regionCovers(emptyList(), 100, 50))
+        assertTrue(regionCovers(listOf(intArrayOf(1, 0, 0, 100, 50)), 100, 50))
+        assertFalse(regionCovers(listOf(intArrayOf(1, 0, 0, 99, 50)), 100, 50))
+        assertFalse(regionCovers(listOf(intArrayOf(1, 0, 0, 50, 50), intArrayOf(1, 50, 0, 50, 50)), 100, 50))
+    }
+
+    @Test fun coversHandlesInfiniteSizesAndSubtraction() {
+        val all = intArrayOf(1, Int.MIN_VALUE / 2, Int.MIN_VALUE / 2, Int.MAX_VALUE, Int.MAX_VALUE)
+        assertTrue(regionCovers(listOf(all), 1224, 854))
+        assertFalse(regionCovers(listOf(all, intArrayOf(0, 10, 10, 5, 5)), 1224, 854))
+        assertTrue(regionCovers(listOf(all, intArrayOf(0, 2000, 0, 5, 5)), 1224, 854))
+        assertTrue(regionCovers(listOf(all, intArrayOf(0, 10, 10, 5, 5), all), 1224, 854))
+        assertFalse(regionCovers(listOf(all), 0, 854))
+    }
 }
