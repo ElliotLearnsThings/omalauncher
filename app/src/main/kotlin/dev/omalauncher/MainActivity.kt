@@ -121,6 +121,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         away = false
         runtime.wm.focus(null)
+        runtime.wm.reopenOrphans()
         runtime.keyboard.imagePicker = imagePicker
         asks.resumed(runtime)
         removeStaleWindowTasks()

@@ -69,6 +69,20 @@ class WindowManager : WindowManagerHooks {
             val handle = "$session-${nextHandle++}"
             handles[handle] = toplevel
             openAppWindow(handle)
+            main.postDelayed({ configureUnsized(toplevel) }, UNSIZED_MS)
+        }
+    }
+
+    @MainThread
+    private fun configureUnsized(toplevel: XdgToplevel) {
+        if (toplevel !in appWindows || toplevel in sizes) return
+        synchronized(server) { toplevel.configure(0, 0, false) }
+    }
+
+    @MainThread
+    fun reopenOrphans() {
+        for ((handle, window) in handles.entries.toList()) {
+            if (window in appWindows && window.renderer == null && window !in sizes) openAppWindow(handle)
         }
     }
 
@@ -202,5 +216,9 @@ class WindowManager : WindowManagerHooks {
         }
         if (window !== focused) focus(window)
         return hit != null
+    }
+
+    private companion object {
+        const val UNSIZED_MS = 1000L
     }
 }

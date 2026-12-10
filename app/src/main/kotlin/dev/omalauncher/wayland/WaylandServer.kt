@@ -126,11 +126,12 @@ class WaylandServer(
     }
 
     fun surfaceCommitted(surface: Surface) {
-        val renderer = toplevelOf(surface)?.renderer
+        val toplevel = toplevelOf(surface)
+        val renderer = toplevel?.renderer
         when {
             renderer != null -> renderer.requestFrame()
             // A client may wait on the frame callbacks of a surface no window draws, a cursor say.
-            surface.wantsFrame && toplevelOf(surface) == null -> orphans.schedule(surface)
+            surface.wantsFrame -> orphans.schedule(surface, hidden = toplevel != null)
         }
     }
 
@@ -152,11 +153,18 @@ class WaylandServer(
         private val waiting = LinkedHashSet<Surface>()
         private var scheduled = false
 
-        fun schedule(surface: Surface) {
+        fun schedule(
+            surface: Surface,
+            hidden: Boolean,
+        ) {
             waiting += surface
             if (scheduled) return
             scheduled = true
-            main.post { choreographer.postFrameCallback(::flush) }
+            if (hidden) {
+                main.postDelayed({ flush(System.nanoTime()) }, HIDDEN_FRAME_MS)
+            } else {
+                main.post { choreographer.postFrameCallback(::flush) }
+            }
         }
 
         fun remove(surface: Surface) {
@@ -172,3 +180,5 @@ class WaylandServer(
         }
     }
 }
+
+private const val HIDDEN_FRAME_MS = 100L
