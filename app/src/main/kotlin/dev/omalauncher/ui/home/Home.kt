@@ -304,7 +304,7 @@ fun HomeScreen(
     // back swipe still drives its animation leaves home taking no touches.
     LaunchedEffect(terminals) {
         snapshotFlow { ime.getBottom(density) > 0 }.collect { shown ->
-            if (!shown && (terminals.keyboard?.wanted == true || terminals.field != null)) terminals.deactivate()
+            if (!shown && (terminals.keyboard?.wanted == true || terminals.field != null)) terminals.keyboardDismissed()
         }
     }
     LaunchedEffect(terminals) {

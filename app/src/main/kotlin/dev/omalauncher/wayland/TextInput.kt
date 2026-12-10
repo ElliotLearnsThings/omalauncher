@@ -29,7 +29,8 @@ class TextInput(
     private var pendingEnabled: Boolean? = null
     private var pendingCursor: IntArray? = null
 
-    private var enabled = false
+    var enabled = false
+        private set
 
     var cursor: IntArray? = null
         private set
@@ -47,7 +48,9 @@ class TextInput(
             2 -> pendingEnabled = false
             6 -> pendingCursor = intArrayOf(args.int(), args.int(), args.int(), args.int())
             7 -> {
+                val was = enabled
                 pendingEnabled?.let { enabled = it }
+                if (enabled != was) client.server.windowManager.textInputChanged(client, enabled)
                 // text-input-v3: enabling resets the state, the cursor rectangle with it.
                 cursor =
                     when {

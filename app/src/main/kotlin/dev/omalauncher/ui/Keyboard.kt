@@ -422,6 +422,14 @@ class KeyboardSink(
         imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
     }
 
+    fun dismissed() {
+        if (!softKeyboard) return
+        softKeyboard = false
+        bridge.clearLatches()
+        clearFocus()
+        isFocusable = false
+    }
+
     fun hide() {
         if (!softKeyboard) return
         val imm = imm()

@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.omalauncher.wayland.Client
 import dev.omalauncher.wayland.Keys
 import dev.omalauncher.wayland.Surface
 import dev.omalauncher.wayland.SurfaceHit
@@ -35,6 +36,8 @@ class WindowManager : WindowManagerHooks {
     var created: (XdgToplevel) -> Unit = {}
 
     var focusGained: (XdgToplevel) -> Unit = {}
+
+    var textInput: (XdgToplevel, Boolean) -> Unit = { _, _ -> }
 
     private val embedded = HashSet<XdgToplevel>()
 
@@ -68,6 +71,18 @@ class WindowManager : WindowManagerHooks {
             openAppWindow(handle)
         }
     }
+
+    override fun textInputChanged(
+        client: Client,
+        enabled: Boolean,
+    ) {
+        main.post {
+            val window = focused ?: return@post
+            if (window.surface.client === client) textInput(window, enabled)
+        }
+    }
+
+    fun wantsText(window: XdgToplevel) = synchronized(server) { server.input.textEnabled(window.surface) }
 
     override fun toplevelDestroyed(toplevel: XdgToplevel) {
         main.post {

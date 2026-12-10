@@ -90,6 +90,8 @@ class Input(
         if (focus != null && focus.client === t.client) t.enter(focus)
     }
 
+    fun textEnabled(surface: Surface) = keyboardFocus === surface && textInputsOf(surface.client).any { it.enabled }
+
     fun textCursor(surface: Surface): IntArray? {
         if (keyboardFocus !== surface) return null
         return textInputsOf(surface.client).firstNotNullOfOrNull { it.cursor }

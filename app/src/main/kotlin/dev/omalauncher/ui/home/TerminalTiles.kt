@@ -115,9 +115,23 @@ class TerminalTiles(
 
     fun typingIn(instance: WidgetInstance) = instance.owns(active) || instance.owns(browser) || field?.widget === instance
 
+    private val main = Handler(Looper.getMainLooper())
+
+    private val hideForApp = Runnable { if (active?.hostsApp == true) keyboard?.hide() }
+
     init {
         wm.claim = { window -> sessions.firstOrNull { it.appId == window.appId }?.attach(window) != null }
         wm.release = { window -> sessions.firstOrNull { it.window === window }?.detach() }
+        wm.textInput = { window, on ->
+            if (active?.window === window && active?.hostsApp == true) {
+                main.removeCallbacks(hideForApp)
+                if (on) {
+                    if (keyboard?.showing != true) keyboard?.show()
+                } else {
+                    main.postDelayed(hideForApp, TEXT_FIELD_SWITCH_MS)
+                }
+            }
+        }
     }
 
     fun hasOwnFont(appId: String) = sessions.any { it.appId == appId && it.fontSize != null }
@@ -142,7 +156,11 @@ class TerminalTiles(
         tile = null
         releaseBrowser()
         wm.focus(window)
-        keyboard?.show()
+        if (!term.hostsApp || wm.wantsText(window)) keyboard?.show()
+    }
+
+    fun keyboardDismissed() {
+        if (active?.hostsApp == true && field == null) keyboard?.dismissed() else deactivate()
     }
 
     /** An Android screen that covers home, like the photo picker, takes the keyboard. False if the window is gone. */
@@ -240,6 +258,8 @@ class TerminalTiles(
     companion object {
         const val APP_ID_PREFIX = "omarchy.tile-"
 
+        private const val TEXT_FIELD_SWITCH_MS = 150L
+
         internal fun typingBounds(
             fieldFocused: Boolean,
             tile: Rect?,
@@ -325,6 +345,7 @@ class EmbeddedTerminal internal constructor(
             main.post {
                 running = false
                 window = null
+                own = null
                 if (closed) tiles.forget(this)
             }
         }
@@ -338,11 +359,16 @@ class EmbeddedTerminal internal constructor(
         window?.let(tiles::close)
     }
 
+    private var own: XdgToplevel? = null
+
+    val hostsApp get() = window.let { it != null && own != null && it !== own }
+
     internal fun attach(w: XdgToplevel) {
         if (closed) {
             tiles.forget(this)
             tiles.close(w)
         } else {
+            if (window == null && own == null) own = w
             window = w
         }
     }

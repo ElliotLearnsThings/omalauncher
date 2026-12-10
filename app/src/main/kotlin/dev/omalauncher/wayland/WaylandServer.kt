@@ -27,6 +27,11 @@ interface WindowManagerHooks {
     fun toplevelCreated(toplevel: XdgToplevel)
 
     fun toplevelDestroyed(toplevel: XdgToplevel)
+
+    fun textInputChanged(
+        client: Client,
+        enabled: Boolean,
+    ) = Unit
 }
 
 class WaylandServer(
