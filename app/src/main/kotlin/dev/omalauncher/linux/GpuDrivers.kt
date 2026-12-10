@@ -20,7 +20,10 @@ internal sealed interface DriverPayload {
         val packageSha256: String,
         val member: String,
         val librarySha256: String,
+        val bundle: Bundle? = null,
     ) : DriverPayload
+
+    data class Bundle(val sha256: String, val packageName: String)
 }
 
 internal data class GpuDriver(
@@ -53,7 +56,10 @@ internal data class GpuDriver(
         listOf(
             "VK_ICD_FILENAMES=$icdPath",
             "VK_DRIVER_FILES=$icdPath",
-        ) + (if (wsiDmabuf) emptyList() else listOf("MESA_VK_WSI_DEBUG=sw")) + openGlEnv
+            "MESA_VK_WSI_DEBUG=sw",
+        ) + openGlEnv
+
+    val gpuBufferEnv: List<String> = if (wsiDmabuf) env - "MESA_VK_WSI_DEBUG=sw" else env
 
     val librarySha256: String
         get() = when (val payload = payload) {
@@ -160,17 +166,21 @@ internal object GpuDrivers {
         probeId = "DRIVER_ID_MESA_TURNIP",
         label = "Adreno",
         // The .so needs libSPIRV-Tools.so and libxcb-keysyms.so.1, which mesa does not always pull in.
-        packages = basePackages + listOf("spirv-tools", "xcb-util-keysyms"),
-        // lfdevs turnip-26.3.0-devel-20260824, the Arch aarch64 vulkan-freedreno package (KGSL, glibc).
-        url = "https://github.com/lfdevs/mesa-for-android-container/releases/download/turnip-26.3.0-devel-20260824/vulkan-freedreno-1-26.3.0-1-aarch64.pkg.tar.xz",
+        packages = basePackages + listOf("spirv-tools", "xcb-util-keysyms", "libdisplay-info"),
+        // lfdevs mesa-27.0.0-devel-20261129-r1: the patched vulkan-freedreno in their Arch bundle (KGSL, glibc).
+        url = "https://github.com/lfdevs/mesa-for-android-container/releases/download/mesa-27.0.0-devel-20261129-r1/mesa-for-android-container_27.0.0-devel-20261129-r1_archlinux_arm64.tar",
         payload = DriverPayload.ArchPackage(
-            packageSha256 = "9824514d7180402d936f83f4ad422f338b7df31ff2804eab8a0badb13ee44a77",
+            packageSha256 = "26a93aca3f22b84dc27f19b179b8978cb8064491099e2e6f93b78f50c888134d",
             member = "usr/lib/libvulkan_freedreno.so",
-            librarySha256 = "d7e22a8be00e94482a0bfc7b769f4c7c9b03573532f3257c42242d1502e9f69f",
+            librarySha256 = "92e5fb7b43e5b239b30b04406b872d646747f204a8e0e97f90b7731769625aa1",
+            bundle = DriverPayload.Bundle(
+                sha256 = "30e9725fcb2ba353c359182716a8e0a3f468e0f99b099a74a09e4360f0bcd8d3",
+                packageName = "vulkan-freedreno-1:27.0.0-94-aarch64.pkg.tar.xz",
+            ),
         ),
         driverPath = "/usr/local/lib64/libvulkan_freedreno.so",
         icdPath = "/usr/local/share/vulkan/icd.d/freedreno_icd.aarch64.json",
-        apiVersion = "1.4.359",
+        apiVersion = "1.4.368",
         wsiDmabuf = true,
     )
 
@@ -256,8 +266,18 @@ internal object GpuDrivers {
         requireSafeMember(payload.member)
         val pkg = "/tmp/omalauncher-gpu.pkg.tar.xz"
         val dir = "/tmp/omalauncher-gpu-extract"
+        val bundle = payload.bundle
+        val get =
+            if (bundle == null) {
+                "curl -fL --retry 3 -o $pkg ${driver.url}"
+            } else {
+                requireSafeMember(bundle.packageName)
+                val tar = "/tmp/omalauncher-gpu-bundle.tar"
+                "curl -fL --retry 3 -o $tar ${driver.url} && echo '${bundle.sha256}  $tar' | sha256sum -c - && " +
+                    "tar -xOf $tar '${bundle.packageName}' > $pkg && rm -f $tar"
+            }
         val body = """
-            curl -fL --retry 3 -o $pkg ${driver.url} &&
+            $get &&
             echo '${payload.packageSha256}  $pkg' | sha256sum -c - &&
             rm -rf $dir && mkdir -p $dir &&
             tar -xJf $pkg -C $dir ${payload.member} &&

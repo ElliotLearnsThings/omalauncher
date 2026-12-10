@@ -10,6 +10,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import dev.omalauncher.storage.LauncherData
 import dev.omalauncher.R
+import dev.omalauncher.theme.Style
+import dev.omalauncher.ui.LauncherStyle
 import kotlinx.coroutines.sync.Mutex
 import java.io.File
 import java.io.FileNotFoundException
@@ -54,6 +56,7 @@ class Gpu(
         val driver = spec ?: return
         if (!wanted || active || state is JobState.Working) return
         if (!proot.hostFile(driver.driverPath).isFile) return turnOff()
+        if (prefs.getString(DRIVER, null) != driver.librarySha256) return update(driver)
         val mesaCurrent = runCatching { proot.hostFile(GpuDrivers.MESA_ZINK_STAMP).readText().trim() }
             .getOrNull() == GpuDrivers.MESA_ZINK_TAR_SHA256
         if (mesaCurrent && prefs.getString(CHECKED_BUILD, null) == build) {
@@ -83,6 +86,19 @@ class Gpu(
         }
     }
 
+    private suspend fun update(driver: GpuDriver) {
+        Log.i(TAG, "the pinned ${driver.label} driver changed, installing it")
+        stageMesaBundle()
+        retireLegacyManifest(driver)
+        val script = GpuDrivers.installScript(driver) + " && " + GpuDrivers.probeScript(driver)
+        if (run(R.string.linux_job_installing, script, pacman.lock, installs = driver)) {
+            activate(driver)
+        } else {
+            proot.graphicsEnv = SOFTWARE_ENV
+            conceal(driver)
+        }
+    }
+
     suspend fun turnOn() {
         val driver = spec ?: return
         if (state is JobState.Working) return
@@ -91,7 +107,7 @@ class Gpu(
         stageMesaBundle()
         retireLegacyManifest(driver)
         val script = GpuDrivers.installScript(driver) + " && " + GpuDrivers.probeScript(driver)
-        if (run(R.string.linux_job_installing, script, pacman.lock)) {
+        if (run(R.string.linux_job_installing, script, pacman.lock, installs = driver)) {
             activate(driver)
         } else {
             prefs.edit { putBoolean(WANTED, false) }
@@ -104,7 +120,7 @@ class Gpu(
 
     /** The ICD manifest goes: while it exists the Vulkan loader finds it with no env var set. */
     fun turnOff() {
-        prefs.edit { putBoolean(WANTED, false).remove(CHECKED_BUILD) }
+        prefs.edit { putBoolean(WANTED, false).remove(CHECKED_BUILD).remove(DRIVER) }
         wanted = false
         active = false
         state = JobState.Idle
@@ -112,9 +128,12 @@ class Gpu(
         spec?.let(::conceal)
     }
 
-    private fun activate(driver: GpuDriver) {
+    private fun activate(
+        driver: GpuDriver,
+        gpuBuffers: Boolean = prefs.getString(DRIVER, null) == driver.librarySha256,
+    ) {
         active = true
-        proot.graphicsEnv = driver.env
+        proot.graphicsEnv = if (gpuBuffers && LauncherStyle.style[Style.WINDOW_GPU_BUFFERS]) driver.gpuBufferEnv else driver.env
     }
 
     private fun conceal(driver: GpuDriver) {
@@ -139,13 +158,17 @@ class Gpu(
         @StringRes action: Int,
         script: String,
         lock: Mutex? = null,
+        installs: GpuDriver? = null,
     ): Boolean {
         val (ok, tail) = proot.trackedJob(action, script, lock) { state = it }
         val name = tail.toList().firstNotNullOfOrNull { DEVICE_NAME.find(it)?.groupValues?.get(1) }
         Log.i(TAG, "${context.getString(action)}: ${if (ok) "ok, $name" else "failed"}")
         if (ok) {
             device = name
-            prefs.edit { putString(CHECKED_BUILD, build).putString(DEVICE, name) }
+            prefs.edit {
+                putString(CHECKED_BUILD, build).putString(DEVICE, name)
+                installs?.let { putString(DRIVER, it.librarySha256) }
+            }
         }
         return ok
     }
@@ -155,6 +178,7 @@ class Gpu(
         private const val WANTED = "gpu_wanted"
         private const val CHECKED_BUILD = "gpu_checked_build"
         private const val DEVICE = "gpu_device"
+        private const val DRIVER = "gpu_driver"
 
         private val DEVICE_NAME = Regex("""deviceName\s*=\s*(.+)""")
     }
