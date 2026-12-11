@@ -32,7 +32,7 @@ class LinuxDmabuf(
     override val iface = "zwp_linux_dmabuf_v1"
 
     init {
-        for (format in listOf(DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888)) {
+        for (format in if (version >= 4) emptyList() else DMABUF_FORMATS) {
             send(event(0).uint(format))
             if (version >= 3) send(event(1).uint(format).uint((DRM_FORMAT_MOD_LINEAR ushr 32).toInt()).uint(DRM_FORMAT_MOD_LINEAR.toInt()))
         }
@@ -45,7 +45,56 @@ class LinuxDmabuf(
         when (opcode) {
             0 -> destroy()
             1 -> client.register(DmabufParams(client, args.newId(), version))
+            2 -> client.register(DmabufFeedback(client, args.newId(), version))
+            3 -> client.register(DmabufFeedback(client, args.newId(), version))
         }
+    }
+}
+
+private val DMABUF_FORMATS = listOf(DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888)
+
+internal fun dmabufFormatTable(): ByteArray =
+    littleEndian(16 * DMABUF_FORMATS.size) { DMABUF_FORMATS.forEach { putInt(it).putInt(0).putLong(DRM_FORMAT_MOD_LINEAR) } }
+
+internal fun dmabufTrancheFormats(): ByteArray = littleEndian(2 * DMABUF_FORMATS.size) { DMABUF_FORMATS.indices.forEach { putShort(it.toShort()) } }
+
+private val mainDevice: Long by lazy {
+    runCatching { android.system.Os.stat("/dev/dri/renderD128").st_rdev }.getOrDefault((226L shl 8) or 128L)
+}
+
+private fun littleEndian(
+    size: Int,
+    fill: java.nio.ByteBuffer.() -> Unit,
+): ByteArray = java.nio.ByteBuffer.allocate(size).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply(fill).array()
+
+class DmabufFeedback(
+    client: Client,
+    id: Int,
+    version: Int,
+) : Resource(client, id, version) {
+    override val iface = "zwp_linux_dmabuf_feedback_v1"
+
+    init {
+        val table = dmabufFormatTable()
+        val file = java.io.File.createTempFile("dmabuf-formats", null)
+        file.writeBytes(table)
+        val fd = Native.openReadOnly(file.path)
+        file.delete()
+        val device = littleEndian(8) { putLong(mainDevice) }
+        if (fd >= 0) send(event(1).fd(fd, close = true).uint(table.size))
+        send(event(2).array(device))
+        send(event(4).array(device))
+        send(event(5).array(dmabufTrancheFormats()))
+        send(event(6).uint(0))
+        send(event(3))
+        send(event(0))
+    }
+
+    override fun request(
+        opcode: Int,
+        args: Args,
+    ) {
+        if (opcode == 0) destroy()
     }
 }
 

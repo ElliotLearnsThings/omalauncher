@@ -1,6 +1,7 @@
 package dev.omalauncher
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -42,18 +43,22 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.createBitmap
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import dev.omalauncher.theme.Style
 import dev.omalauncher.ui.ExtraKeys
 import dev.omalauncher.ui.ImagePicker
 import dev.omalauncher.ui.KeyboardSink
-import dev.omalauncher.theme.Style
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.LeftToRight
-import dev.omalauncher.ui.WidgetAsks
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.Palette
+import dev.omalauncher.ui.WidgetAsks
 import dev.omalauncher.ui.linuxWindowInput
 import dev.omalauncher.ui.terminal.AsciiArt
 import dev.omalauncher.ui.terminal.LaunchSplash
@@ -303,11 +308,23 @@ private fun AppWindow(
     val background = Palette.background.toArgb()
     val density = LocalDensity.current
     val keyboard = (WindowInsets.imeAnimationTarget.getBottom(density) - WindowInsets.navigationBars.getBottom(density)).coerceAtLeast(0)
+    val view = LocalView.current
+    val fullscreen = window.fullscreen
+    LaunchedEffect(fullscreen) {
+        val activity = view.context as? Activity ?: return@LaunchedEffect
+        val bars = WindowCompat.getInsetsController(activity.window, view)
+        if (fullscreen) {
+            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            bars.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
     Box(
         Modifier
             .fillMaxSize()
             .background(Palette.background)
-            .systemBarsPadding(),
+            .then(if (fullscreen) Modifier else Modifier.systemBarsPadding()),
     ) {
         AndroidView(
             factory = { KeyboardSink(it, runtime.keyboard).also { v -> sink = v } },
@@ -330,7 +347,7 @@ private fun AppWindow(
             ) {
                 // Over the SurfaceView, which Compose's pointer input doesn't reach.
                 Box(Modifier.fillMaxSize().linuxWindowInput(runtime.wm, window) { sink?.takeUnless { it.showing }?.show() })
-                if (LauncherStyle.style[Style.KEYBOARD_BUTTON]) KeyboardButton(Modifier.align(Alignment.BottomEnd)) { sink?.toggle() }
+                if (LauncherStyle.style[Style.KEYBOARD_BUTTON] && !fullscreen) KeyboardButton(Modifier.align(Alignment.BottomEnd)) { sink?.toggle() }
             }
             // Only over a docked keyboard: a hardware keyboard's toolbar takes no height.
             if (keyboard > 0) ExtraKeys(runtime, Modifier.background(Palette.background))

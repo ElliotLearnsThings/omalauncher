@@ -1,5 +1,6 @@
 package dev.omalauncher.wayland
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -28,5 +29,18 @@ class DmabufTest {
 
     @Test fun aBufferTooBigToMapIsRefused() {
         assertNull(dmabufMapSize(offset = 0, stride = Int.MAX_VALUE, width = 256, height = 4))
+    }
+
+    @Test fun theFormatTableListsEachFormatLinearIn16ByteEntries() {
+        val table = java.nio.ByteBuffer.wrap(dmabufFormatTable()).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(32, table.capacity())
+        assertEquals(DRM_FORMAT_ARGB8888, table.getInt(0))
+        assertEquals(DRM_FORMAT_MOD_LINEAR, table.getLong(8))
+        assertEquals(DRM_FORMAT_XRGB8888, table.getInt(16))
+        assertEquals(DRM_FORMAT_MOD_LINEAR, table.getLong(24))
+    }
+
+    @Test fun theTrancheOffersEveryTableEntryByIndex() {
+        assertArrayEquals(byteArrayOf(0, 0, 1, 0), dmabufTrancheFormats())
     }
 }

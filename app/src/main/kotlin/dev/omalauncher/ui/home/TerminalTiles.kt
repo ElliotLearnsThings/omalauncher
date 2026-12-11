@@ -2,10 +2,12 @@ package dev.omalauncher.ui.home
 
 import android.content.Context
 import android.graphics.SurfaceTexture
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
 import android.view.TextureView
+import android.view.View
 import androidx.annotation.MainThread
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,6 +49,7 @@ import dev.omalauncher.Runtime
 import dev.omalauncher.linux.TerminalFont
 import dev.omalauncher.linux.shellQuote
 import dev.omalauncher.theme.Style
+import dev.omalauncher.wayland.DEFAULT_FRAME_RATE
 import dev.omalauncher.wayland.WindowRenderer
 import dev.omalauncher.wayland.XdgToplevel
 import dev.omalauncher.widgets.runtime.WidgetInstance
@@ -495,6 +498,11 @@ private class EmbeddedWindowView(
         showing.getOrPut(w) { ArrayList() } += r
         w.renderer = r
         surface?.let { attachSurface(it) }
+        LauncherStyle.style[Style.WINDOW_FRAME_RATE].takeIf { it > DEFAULT_FRAME_RATE }?.let { requestFrameRate(it.toFloat()) }
+    }
+
+    private fun requestFrameRate(rate: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) setRequestedFrameRate(rate)
     }
 
     private fun unbind() {
@@ -506,6 +514,7 @@ private class EmbeddedWindowView(
         }
         r.release()
         renderer = null
+        requestFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT)
     }
 
     companion object {

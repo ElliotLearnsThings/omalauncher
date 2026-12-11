@@ -27,7 +27,10 @@ class SystemUpdatesTest {
         }
         val pgrep = File(bin, "pgrep").apply { writeText(""); setExecutable(true) }
         fun check(): String {
-            val script = SystemUpdates.CHECK_SCRIPT.replace("/tmp/omalauncher-updates", t.path)
+            val script =
+                SystemUpdates.CHECK_SCRIPT
+                    .replace("/tmp/omalauncher-updates", t.path)
+                    .replace("/var/lib/pacman/local", File(dir, "local").path)
             val process = ProcessBuilder("sh", "-c", script).redirectErrorStream(true)
             process.environment()["PATH"] = "${bin.path}:${System.getenv("PATH")}"
             return process.start().inputStream.bufferedReader().use { it.readText() }

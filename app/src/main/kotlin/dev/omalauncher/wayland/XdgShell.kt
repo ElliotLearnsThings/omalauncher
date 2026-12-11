@@ -186,6 +186,8 @@ class XdgToplevel(
         private set
     var appId by mutableStateOf("")
         private set
+    var fullscreen by mutableStateOf(false)
+        private set
 
     private var configuredWidth = -1
     private var configuredHeight = -1
@@ -204,8 +206,15 @@ class XdgToplevel(
             0 -> destroy()
             2 -> title = args.string().orEmpty()
             3 -> appId = args.string().orEmpty()
+            11 -> requestFullscreen(true)
+            12 -> requestFullscreen(false)
             else -> Unit // move/resize/maximize/etc.: every window fills its Android task
         }
+    }
+
+    private fun requestFullscreen(on: Boolean) {
+        fullscreen = on
+        if (configuredWidth >= 0) configure(configuredWidth, configuredHeight, configuredActive, force = true)
     }
 
     fun configure(
@@ -221,7 +230,8 @@ class XdgToplevel(
         val states =
             buildList {
                 if (active) add(4) // activated
-                if (version >= 2) addAll(listOf(5, 6, 7, 8)) // tiled on all edges
+                if (fullscreen) add(2)
+                else if (version >= 2) addAll(listOf(5, 6, 7, 8)) // tiled on all edges
                 else add(1) // maximized: best "don't draw shadows" hint for v1 clients
             }
         send(event(0).int(width).int(height).ints(states.toIntArray()))
